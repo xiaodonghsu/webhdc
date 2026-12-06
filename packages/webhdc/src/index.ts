@@ -18,6 +18,10 @@ export {
 export { HdcKeyStore } from './auth.js';
 export type { HdcKeyStoreOptions } from './auth.js';
 export { HdcWebUsbTransport } from './usb-transport.js';
+export type { HdcUsbTransportOptions } from './usb-transport.js';
+export { HdcWebSocketTransport } from './ws-transport.js';
+export type { HdcWebSocketTransportOptions } from './ws-transport.js';
+export type { HdcTransport, HdcTransportOptions } from './transport.js';
 export { HdcClient, HdcShell } from './client.js';
 export type {
   HdcClientOptions,
@@ -50,7 +54,6 @@ export type {
   HdcForwardEndpointType,
   HdcForwardStreamOptions,
 } from './forward.js';
-export type { HdcTransportOptions } from './usb-transport.js';
 export type {
   HdcAuthorizationRequest,
   HdcBinaryInput,

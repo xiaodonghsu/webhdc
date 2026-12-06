@@ -97,7 +97,8 @@ export interface HdcDeviceInfo {
   productId: number;
   vendorIdHex: string;
   productIdHex: string;
-  interface: HdcInterfaceInfo;
+  /** USB 连接时的接口信息；WebSocket 等非 USB 承载没有该字段 */
+  interface?: HdcInterfaceInfo;
   daemon: HdcDaemonInfo | null;
 }
 

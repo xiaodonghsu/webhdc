@@ -187,6 +187,54 @@
   font-size: 12px;
 }
 
+.modeSwitch {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.modeButton,
+.modeButtonActive {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.modeButtonActive {
+  background: var(--accent);
+  color: #ffffff;
+  cursor: default;
+}
+
+.modeButton:disabled,
+.modeButtonActive:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.wsInput {
+  height: 28px;
+  width: 220px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.wsInput:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
 .error {
   overflow: hidden;
   max-width: 360px;

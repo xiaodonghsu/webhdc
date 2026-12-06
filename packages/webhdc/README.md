@@ -1,7 +1,8 @@
 # @webhdc/core
 
 面向浏览器的纯 TypeScript HDC 3.x 客户端，通过 WebUSB 直接连接
-HarmonyOS/OpenHarmony 设备。包本身没有运行时依赖，构建时使用 tsup 打包为单一 ESM 文件（`dist/index.js`）与单一
+HarmonyOS/OpenHarmony 设备，也可经设备侧 WebSocket 中继连接 hdcd TCP 通道
+（见下文「WebSocket 连接」）。包本身没有运行时依赖，构建时使用 tsup 打包为单一 ESM 文件（`dist/index.js`）与单一
 `.d.ts` 类型文件（`dist/index.d.ts`），并附带 source map。
 
 TypeScript 项目无需额外安装 WebUSB 类型包；`HdcUsbApi`、`HdcUsbDevice`、
@@ -39,6 +40,28 @@ const info = await client.connect(device);
 const devices = await client.getDevices();
 await client.connect(devices[0]);
 ```
+
+## WebSocket 连接
+
+`connectWebSocket(url)` 复用与 WebUSB 相同的握手、鉴权、通道、文件与端口
+转发能力，但走 hdcd 的 TCP 承载：浏览器连接设备上运行的 WebSocket-to-TCP
+中继（如 `WebSocketToTcpHOS`），由中继转发到 hdcd 的 TCP 监听端口。字节流
+内容为裸 HDC 数据包（无 USB 的 `UB` 分帧），粘包/半包由 `HdcWebSocketTransport`
+内部处理。
+
+```ts
+const info = await client.connectWebSocket('ws://192.168.1.20:8080/');
+const result = await client.exec('uname -a');
+```
+
+要求与注意：
+
+- 中继需符合仓库 `docs/ws-relay.md` 的透明转发规格；
+- `https://` 页面连接 `ws://` 会被浏览器混合内容策略拦截，线上需 `wss://`
+  或仅在本地开发页使用；
+- `HdcClientOptions.webSocketFactory` 可注入自定义/模拟 WebSocket 构造器；
+- `HdcDeviceInfo` 中 USB 描述符字段为占位（`serialNumber` 为中继
+  `host:port`，`interface` 不存在）。
 
 ## 命令和 Shell
 
@@ -158,6 +181,6 @@ await client.disconnect();
 
 ## 低层扩展
 
-包导出了 `COMMAND`、`HdcWebUsbTransport` 及 USB/HDC/握手/文件 protobuf
-编解码器。连接后可用 `client.sendCommand(channelId, command, data)` 发送尚未封装的
-命令。
+包导出了 `COMMAND`、`HdcWebUsbTransport`、`HdcWebSocketTransport`、`HdcTransport`
+接口及 USB/HDC/握手/文件 protobuf 编解码器。连接后可用
+`client.sendCommand(channelId, command, data)` 发送尚未封装的命令。

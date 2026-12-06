@@ -36,7 +36,9 @@ import {
   quoteHdcArgument,
 } from './protocol.js';
 import { decodeStringTlv, encodeStringTlv } from './tlv.js';
+import type { HdcTransport } from './transport.js';
 import { HdcWebUsbTransport } from './usb-transport.js';
+import { HdcWebSocketTransport } from './ws-transport.js';
 import type {
   HdcBinaryInput,
   HdcClientEventMap,
@@ -137,6 +139,8 @@ interface InternalForward {
 
 export interface HdcClientOptions {
   usb?: HdcUsbApi;
+  /** WebSocket 构造函数注入点，供 `connectWebSocket()` 测试或自定义使用 */
+  webSocketFactory?: (url: string) => WebSocket;
   keyStore?: HdcKeyStore;
   hostName?: string;
   version?: string;
@@ -265,6 +269,20 @@ function makeDeviceInfo(device: HdcUsbDevice, interfaceInfo: HdcInterfaceInfo): 
   };
 }
 
+/** WebSocket 承载没有 USB 描述符，用中继 host:port 作为设备标识占位 */
+function makeWebSocketDeviceInfo(connectKey: string): HdcDeviceInfo {
+  return {
+    serialNumber: connectKey,
+    manufacturerName: '',
+    productName: 'HDC over WebSocket',
+    vendorId: 0,
+    productId: 0,
+    vendorIdHex: '0x0000',
+    productIdHex: '0x0000',
+    daemon: null,
+  };
+}
+
 export class HdcShell {
   readonly channelId: number;
   readonly closed: Promise<HdcShellCloseResult>;
@@ -293,13 +311,15 @@ export class HdcShell {
 
 export class HdcClient {
   #usb?: HdcUsbApi;
+  #webSocketFactory?: (url: string) => WebSocket;
   #keyStore: HdcKeyStore;
   #hostName: string;
   #version: string;
   #logger: NonNullable<HdcClientOptions['logger']>;
   #authTimeout: number;
   #events: Emitter<HdcClientEventMap>;
-  #transport: HdcWebUsbTransport | null;
+  #transport: HdcTransport | null;
+  #usbTransport: HdcWebUsbTransport | null;
   #sessionId: number;
   #nextChannelId: number;
   #channels: Map<number, InternalChannel>;
@@ -310,6 +330,7 @@ export class HdcClient {
 
   constructor({
     usb,
+    webSocketFactory,
     keyStore = new HdcKeyStore(),
     hostName = defaultHostName(),
     version = HDC.VERSION,
@@ -317,6 +338,7 @@ export class HdcClient {
     authTimeout = DEFAULT_AUTH_TIMEOUT,
   }: HdcClientOptions = {}) {
     this.#usb = usb;
+    this.#webSocketFactory = webSocketFactory;
     this.#keyStore = keyStore;
     this.#hostName = hostName;
     this.#version = version;
@@ -324,6 +346,7 @@ export class HdcClient {
     this.#authTimeout = authTimeout;
     this.#events = new Emitter<HdcClientEventMap>();
     this.#transport = null;
+    this.#usbTransport = null;
     this.#sessionId = 0;
     this.#nextChannelId = randomUint32();
     this.#channels = new Map<number, InternalChannel>();
@@ -346,7 +369,7 @@ export class HdcClient {
   }
 
   get device(): HdcUsbDevice | null {
-    return this.#transport?.device ?? null;
+    return this.#usbTransport?.device ?? null;
   }
 
   get deviceInfo(): HdcDeviceInfo | null {
@@ -368,12 +391,12 @@ export class HdcClient {
   }
 
   async requestDevice(options: HdcRequestDeviceOptions = {}): Promise<HdcUsbDevice> {
-    const transport = this.#makeTransport(randomUint32());
+    const transport = this.#makeUsbTransport(randomUint32());
     return transport.requestDevice(options);
   }
 
   async getDevices(): Promise<HdcUsbDevice[]> {
-    const transport = this.#makeTransport(randomUint32());
+    const transport = this.#makeUsbTransport(randomUint32());
     return transport.getDevices();
   }
 
@@ -405,46 +428,80 @@ export class HdcClient {
 
     this.#connecting = true;
     this.#sessionId = randomUint32();
-    this.#transport = this.#makeTransport(this.#sessionId);
-    this.#handshake = deferred<HdcDeviceInfo>();
-    let authTimer: ReturnType<typeof setTimeout> | undefined;
+    const transport = this.#makeUsbTransport(this.#sessionId);
+    this.#transport = transport;
+    this.#usbTransport = transport;
+    const handshake = deferred<HdcDeviceInfo>();
+    // 连接在等待握手前失败时，该 promise 可能无人等待；预挂兜底避免 unhandledRejection
+    handshake.promise.catch(() => {});
+    this.#handshake = handshake;
 
     try {
       this.#emitStatus('opening', '正在打开 HDC USB 接口');
-      await this.#transport.open(device);
-      const interfaceInfo = this.#transport.interfaceInfo;
+      await transport.open(device);
+      const interfaceInfo = transport.interfaceInfo;
       if (!interfaceInfo) {
         throw new HdcProtocolError('HDC USB 接口尚未就绪');
       }
       this.#deviceInfo = makeDeviceInfo(device, interfaceInfo);
-      this.#emitStatus('handshake', '正在与设备建立 HDC 会话');
+      return await this.#exchangeHandshake(handshake, device.serialNumber ?? '');
+    } catch (error) {
+      await this.#transport?.close().catch(() => {});
+      this.#transport = null;
+      this.#usbTransport = null;
+      this.#deviceInfo = null;
+      this.#failAll(error);
+      throw error;
+    } finally {
+      this.#connecting = false;
+      this.#handshake = null;
+    }
+  }
 
-      const capabilities = encodeStringTlv({
-        [AUTH_TLV.AUTH_TYPE]: '1',
-      });
-      await this.#sendCommand(
-        0,
-        COMMAND.KERNEL_HANDSHAKE,
-        encodeHandshake({
-          authType: AUTH_TYPE.NONE,
-          sessionId: this.#sessionId,
-          connectKey: device.serialNumber ?? '',
-          buffer: capabilities,
-          version: this.#version,
-        }),
-        { allowBeforeConnect: true },
-      );
+  /**
+   * 经 WebSocket 中继连接设备端 hdcd（TCP 承载，裸 `HW` 帧无 `UB` 头）。
+   * 中继需符合 `docs/ws-relay.md` 的透明转发规格。
+   */
+  async connectWebSocket(url: string): Promise<HdcDeviceInfo> {
+    if (this.#connected) {
+      if (!this.#deviceInfo) {
+        throw new HdcProtocolError('HDC 已连接但缺少设备信息');
+      }
+      return this.#deviceInfo;
+    }
+    if (this.#connecting) {
+      if (!this.#handshake) {
+        throw new HdcProtocolError('HDC 连接状态无效');
+      }
+      return this.#handshake.promise;
+    }
+    let connectKey: string;
+    try {
+      connectKey = new URL(url).host;
+    } catch {
+      throw new HdcError(`无效的 WebSocket 地址: ${url}`, { code: 'WEBSOCKET_INVALID_URL' });
+    }
 
-      authTimer = setTimeout(() => {
-        this.#handshake?.reject(
-          new HdcTimeoutError('等待设备 HDC 授权超时，请检查设备上的授权弹窗'),
-        );
-      }, this.#authTimeout);
-      const info = await this.#handshake.promise;
-      this.#connected = true;
-      this.#emitStatus('connected', 'HDC 已连接');
-      this.#events.emit('connect', info);
-      return info;
+    this.#connecting = true;
+    this.#sessionId = randomUint32();
+    const transport = new HdcWebSocketTransport({
+      url,
+      webSocketFactory: this.#webSocketFactory,
+      sessionId: this.#sessionId,
+      onBlock: (block) => this.#handleBlock(block),
+      onError: (error) => this.#handleTransportError(error),
+    });
+    this.#transport = transport;
+    const handshake = deferred<HdcDeviceInfo>();
+    // 连接在等待握手前失败时，该 promise 可能无人等待；预挂兜底避免 unhandledRejection
+    handshake.promise.catch(() => {});
+    this.#handshake = handshake;
+
+    try {
+      this.#emitStatus('opening', '正在连接 WebSocket 中继');
+      await transport.open();
+      this.#deviceInfo = makeWebSocketDeviceInfo(connectKey);
+      return await this.#exchangeHandshake(handshake, connectKey);
     } catch (error) {
       await this.#transport?.close().catch(() => {});
       this.#transport = null;
@@ -452,11 +509,43 @@ export class HdcClient {
       this.#failAll(error);
       throw error;
     } finally {
-      if (authTimer !== undefined) {
-        clearTimeout(authTimer);
-      }
       this.#connecting = false;
       this.#handshake = null;
+    }
+  }
+
+  /** 发送初始握手包并等待设备完成鉴权（USB 与 WebSocket 共用） */
+  async #exchangeHandshake(
+    handshake: Deferred<HdcDeviceInfo>,
+    connectKey: string,
+  ): Promise<HdcDeviceInfo> {
+    this.#emitStatus('handshake', '正在与设备建立 HDC 会话');
+    const capabilities = encodeStringTlv({
+      [AUTH_TLV.AUTH_TYPE]: '1',
+    });
+    await this.#sendCommand(
+      0,
+      COMMAND.KERNEL_HANDSHAKE,
+      encodeHandshake({
+        authType: AUTH_TYPE.NONE,
+        sessionId: this.#sessionId,
+        connectKey,
+        buffer: capabilities,
+        version: this.#version,
+      }),
+      { allowBeforeConnect: true },
+    );
+    const authTimer = setTimeout(() => {
+      handshake.reject(new HdcTimeoutError('等待设备 HDC 授权超时，请检查设备上的授权弹窗'));
+    }, this.#authTimeout);
+    try {
+      const info = await handshake.promise;
+      this.#connected = true;
+      this.#emitStatus('connected', 'HDC 已连接');
+      this.#events.emit('connect', info);
+      return info;
+    } finally {
+      clearTimeout(authTimer);
     }
   }
 
@@ -467,6 +556,7 @@ export class HdcClient {
     this.#failAll(new HdcDisconnectedError('HDC 会话已主动断开'));
     const transport = this.#transport;
     this.#transport = null;
+    this.#usbTransport = null;
     await transport?.close({ reset });
     this.#deviceInfo = null;
     if (wasConnected) {
@@ -724,7 +814,7 @@ export class HdcClient {
     }
   }
 
-  #makeTransport(sessionId: number): HdcWebUsbTransport {
+  #makeUsbTransport(sessionId: number): HdcWebUsbTransport {
     return new HdcWebUsbTransport({
       usb: this.#usb,
       sessionId,

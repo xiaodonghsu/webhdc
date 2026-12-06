@@ -2,6 +2,7 @@ import { concatBytes, toUint8Array, type ByteInput } from './bytes.js';
 import { HDC, HDC_USB_FILTERS, HDC_USB_INTERFACE, USB_OPTION } from './constants.js';
 import { HdcDisconnectedError, HdcProtocolError, HdcUnsupportedError } from './errors.js';
 import { decodeUsbHeader, encodeUsbHeader, isUsbHeader } from './protocol.js';
+import type { HdcTransport, HdcTransportOptions } from './transport.js';
 import type {
   HdcInterfaceInfo,
   HdcUsbApi,
@@ -17,11 +18,9 @@ interface HdcInterfaceBinding {
   output: HdcUsbEndpoint;
 }
 
-export interface HdcTransportOptions {
+/** USB 专属传输选项：通用字段见 {@link HdcTransportOptions}。 */
+export interface HdcUsbTransportOptions extends HdcTransportOptions {
   usb?: HdcUsbApi;
-  sessionId: number;
-  onBlock?: (block: Uint8Array) => void | Promise<void>;
-  onError?: (error: Error) => void;
 }
 
 export interface HdcRequestDeviceOptions {
@@ -73,7 +72,7 @@ function findHdcInterface(device: HdcUsbDevice): HdcInterfaceBinding | null {
   return null;
 }
 
-export class HdcWebUsbTransport {
+export class HdcWebUsbTransport implements HdcTransport {
   #usb: HdcUsbApi;
   #device: HdcUsbDevice | null;
   #interface: HdcInterfaceBinding | null;
@@ -83,7 +82,7 @@ export class HdcWebUsbTransport {
   #onBlock?: (block: Uint8Array) => void | Promise<void>;
   #onError?: (error: Error) => void;
 
-  constructor({ usb, sessionId, onBlock, onError }: HdcTransportOptions) {
+  constructor({ usb, sessionId, onBlock, onError }: HdcUsbTransportOptions) {
     this.#usb = getUsbApi(usb);
     this.#device = null;
     this.#interface = null;

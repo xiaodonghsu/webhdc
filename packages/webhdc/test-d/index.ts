@@ -1,6 +1,7 @@
 import {
   HdcClient,
   HdcWebUsbTransport,
+  HdcWebSocketTransport,
   type HdcDeviceInfo,
   type HdcExecResult,
   type HdcFileReceiveResult,
@@ -8,14 +9,17 @@ import {
   type HdcForward,
   type HdcForwardStream,
   type HdcScreenshotResult,
+  type HdcTransport,
   type HdcUsbApi,
 } from '@webhdc/core';
 
 declare const usb: HdcUsbApi;
 declare const upload: File;
+declare const webSocket: WebSocket;
 
 const client = new HdcClient({
   usb,
+  webSocketFactory: (url: string) => new WebSocket(url),
   logger(level, message, detail) {
     void [level, message, detail];
   },
@@ -32,6 +36,17 @@ const transport = new HdcWebUsbTransport({
     void bytes.byteLength;
   },
 });
+
+const wsTransport = new HdcWebSocketTransport({
+  url: 'ws://127.0.0.1:8080/',
+  webSocketFactory: () => webSocket,
+  sessionId: 1,
+  onBlock(bytes) {
+    void bytes.byteLength;
+  },
+});
+
+const transports: HdcTransport[] = [transport, wsTransport];
 
 async function exercisePublicApi(): Promise<void> {
   const device = await client.requestDevice({
@@ -68,4 +83,11 @@ async function exercisePublicApi(): Promise<void> {
   await client.disconnect();
 }
 
-void [exercisePublicApi, transport, unsubscribe];
+async function exerciseWebSocketApi(): Promise<void> {
+  const wsInfo: HdcDeviceInfo = await client.connectWebSocket('ws://127.0.0.1:8080/');
+  const wsCommand: HdcExecResult = await client.exec('param get const.product.model');
+  void [wsInfo.serialNumber, wsCommand.stdout];
+  await client.disconnect();
+}
+
+void [exercisePublicApi, exerciseWebSocketApi, transports, unsubscribe];

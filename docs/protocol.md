@@ -1,4 +1,4 @@
-# HDC WebUSB 协议映射
+# HDC Web 协议映射（WebUSB / WebSocket）
 
 本文记录 `@webhdc/core` 使用的 HDC 3.x 子集。实现首先对照本地
 `developtools_hdc_standard`，并用当前 OpenHarmony `developtools_hdc` 中的
@@ -27,6 +27,21 @@ HDC 使用 vendor-specific USB 接口：
 头和 block 使用不同的 bulk transfer。block 长度正好是 endpoint packet size
 整数倍时，发送端再写一个 option 为 0、长度为 0 的 `UB` dummy header，用于结束
 USB 传输。
+
+## TCP / WebSocket 承载
+
+hdcd 除 USB 外还监听 TCP 端口（`persist.hdc.port`，默认 8710，0 表示随机并回写）。
+TCP 通道上**没有 `UB` 分帧**：字节流里直接就是裸 HDC 数据包，靠 `HW` 头（见下节）
+中的 `PayloadProtect` 长度与 payload 长度自定界，接收端需自行处理粘包/半包。
+
+`HdcWebSocketTransport` 沿用同一承载格式：浏览器 ↔ WebSocket 中继 ↔ hdcd TCP
+之间做透明双向字节流转发（中继规格见 `docs/ws-relay.md`）。与 USB 承载的差异：
+
+- 无 `USBHead`，也没有 dummy header 与 reset option。
+- 握手中的 `connectKey` 按 TCP 惯例填 `ip:port`（浏览器侧为中继的 `host:port`）。
+- 心跳：仅当握手 TLV 声明 `FEATURE_HEARTBEAT` 时启用（上游阈值 3600s），本实现
+  不声明，行为与 USB 一致。
+- 鉴权、通道、文件传输、fport 等协议逻辑与 USB 承载完全相同。
 
 ## HDC 数据包
 

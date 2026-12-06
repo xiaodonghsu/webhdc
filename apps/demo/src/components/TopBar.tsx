@@ -6,22 +6,52 @@ import { DevicePopover } from './DevicePopover';
 import shared from '../styles/shared.module.css';
 import styles from './TopBar.module.css';
 
+type ConnectMode = 'usb' | 'ws';
+
+const WS_URL_STORAGE_KEY = 'webhdc:wsUrl';
+
+function loadWsUrl(): string {
+  try {
+    return window.localStorage.getItem(WS_URL_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveWsUrl(url: string): void {
+  try {
+    window.localStorage.setItem(WS_URL_STORAGE_KEY, url);
+  } catch {
+    // 隐私模式下 localStorage 可能不可用，忽略即可。
+  }
+}
+
 export function TopBar() {
-  const { client, status, connected, connecting, connect, disconnect } = useHdc();
+  const { client, status, connected, connecting, connect, connectWebSocket, disconnect } = useHdc();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<ConnectMode>('usb');
+  const [wsUrl, setWsUrl] = useState<string>(loadWsUrl);
 
   useEffect(() => client.on('error', (event) => setError(formatError(event))), [client]);
 
   const supported = useMemo(() => HdcClient.isSupported(), []);
   const secure = window.isSecureContext;
-  const usable = supported && secure;
+  const trimmedWsUrl = wsUrl.trim();
+  const wsUrlValid = /^wss?:\/\/\S+$/u.test(trimmedWsUrl);
+  const wsMixedContent = wsUrlValid && trimmedWsUrl.startsWith('ws://') && secure;
 
-  const supportNote = !supported
-    ? '当前浏览器不支持 WebUSB，请使用桌面版 Chrome 或 Edge'
-    : !secure
-      ? 'WebUSB 需要安全上下文，请通过 localhost 或 HTTPS 打开'
-      : null;
+  const usbUsable = supported && secure;
+  const usable = mode === 'usb' ? usbUsable : wsUrlValid;
+
+  const supportNote =
+    mode === 'usb' && !supported
+      ? '当前浏览器不支持 WebUSB，请使用桌面版 Chrome 或 Edge'
+      : mode === 'usb' && !secure
+        ? 'WebUSB 需要安全上下文，请通过 localhost 或 HTTPS 打开'
+        : mode === 'ws' && wsMixedContent
+          ? 'HTTPS 页面会被拦截 ws:// 连接，仅本地开发可用或改用 wss://'
+          : null;
 
   const dotState = connected
     ? 'connected'
@@ -35,7 +65,12 @@ export function TopBar() {
     setError(null);
     setBusy(true);
     try {
-      await connect();
+      if (mode === 'ws') {
+        saveWsUrl(trimmedWsUrl);
+        await connectWebSocket(trimmedWsUrl);
+      } else {
+        await connect();
+      }
     } catch (event) {
       setError(formatError(event));
     } finally {
@@ -70,6 +105,43 @@ export function TopBar() {
             <span className={styles.error} title={error}>
               {error}
             </span>
+          )}
+          {!connected && (
+            <span className={styles.modeSwitch} role="group" aria-label="连接方式">
+              <button
+                type="button"
+                className={mode === 'usb' ? styles.modeButtonActive : styles.modeButton}
+                onClick={() => setMode('usb')}
+                disabled={busy}
+              >
+                USB
+              </button>
+              <button
+                type="button"
+                className={mode === 'ws' ? styles.modeButtonActive : styles.modeButton}
+                onClick={() => setMode('ws')}
+                disabled={busy}
+              >
+                WebSocket
+              </button>
+            </span>
+          )}
+          {!connected && mode === 'ws' && (
+            <input
+              className={styles.wsInput}
+              type="text"
+              value={wsUrl}
+              onChange={(event) => setWsUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && usable && !busy) {
+                  void handleConnect();
+                }
+              }}
+              placeholder="ws://设备IP:端口/"
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="WebSocket 中继地址"
+            />
           )}
           <span className={styles.statusWrap}>
             <span
@@ -107,7 +179,7 @@ export function TopBar() {
               onClick={handleConnect}
               disabled={busy || !usable}
             >
-              {connecting ? '连接中…' : '连接设备'}
+              {connecting ? '连接中…' : mode === 'ws' ? '连接中继' : '连接设备'}
             </button>
           )}
         </div>

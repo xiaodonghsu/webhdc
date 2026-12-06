@@ -16,6 +16,7 @@ interface HdcContextValue {
   connected: boolean;
   connecting: boolean;
   connect: () => Promise<HdcDeviceInfo>;
+  connectWebSocket: (url: string) => Promise<HdcDeviceInfo>;
   disconnect: () => Promise<void>;
 }
 
@@ -72,6 +73,11 @@ export function HdcProvider({ children }: { children: ReactNode }) {
     return client.connect(picked);
   }, [client]);
 
+  const connectWebSocket = useCallback(
+    async (url: string) => client.connectWebSocket(url),
+    [client],
+  );
+
   const disconnect = useCallback(async () => {
     await client.disconnect();
   }, [client]);
@@ -84,9 +90,10 @@ export function HdcProvider({ children }: { children: ReactNode }) {
       connected,
       connecting: CONNECTING_STATES.has(status.state),
       connect,
+      connectWebSocket,
       disconnect,
     }),
-    [client, status, device, connected, connect, disconnect],
+    [client, status, device, connected, connect, connectWebSocket, disconnect],
   );
 
   return <HdcContext.Provider value={value}>{children}</HdcContext.Provider>;
