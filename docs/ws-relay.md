@@ -44,9 +44,14 @@ TCP 监听端口对接，使 `@webhdc/core` 的 `HdcClient.connectWebSocket()` �
 
 ## 约束与注意事项
 
-- **明文 `ws://`**：浏览器从 `https://` 页面连接 `ws://` 会被混合内容策略
-  拦截，线上部署需要 `wss://` + 证书，或仅在本地开发页（`http://localhost`）
-  中使用 `ws://`。
+- **明文 `ws://` 与 `wss://`**：浏览器从 `https://` 页面连接 `ws://` 会被混合
+  内容策略拦截（目标为 `localhost` / `127.0.0.1` 时除外），线上部署需
+  `wss://`。让中继支持 TLS 的常见方式：
+  - 中继自身开启 TLS 监听：有域名时使用 ACME（如 Let's Encrypt）签发证书；
+    无域名时可先用自签证书，并在浏览器中访问一次
+    `https://<设备IP>:<端口>/` 接受证书，之后 `wss://` 即可复用该信任。
+  - 设备侧不便落证书时，由局域网内的反向代理（nginx / caddy 等）终结
+    TLS，再把明文流量转发给中继端口。
 - **单连接单会话**：一个 WebSocket 连接对应一条 hdcd TCP 连接与一个 HDC
   session；中继如需支持多浏览器，应为每条 WebSocket 连接独立建 TCP 连接。
 - **鉴权由 hdcd 完成**：RSA 授权弹窗、`DAEMON_UNAUTH` 等行为与 USB 完全

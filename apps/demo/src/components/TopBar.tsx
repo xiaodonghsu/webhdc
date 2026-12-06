@@ -26,6 +26,16 @@ function saveWsUrl(url: string): void {
   }
 }
 
+/** localhost 不受混合内容限制，无需升级 */
+function isLoopbackHost(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 export function TopBar() {
   const { client, status, connected, connecting, connect, connectWebSocket, disconnect } = useHdc();
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +49,9 @@ export function TopBar() {
   const secure = window.isSecureContext;
   const trimmedWsUrl = wsUrl.trim();
   const wsUrlValid = /^wss?:\/\/\S+$/u.test(trimmedWsUrl);
-  const wsMixedContent = wsUrlValid && trimmedWsUrl.startsWith('ws://') && secure;
+  // HTTPS 页面连 ws:// 会被混合内容策略拦截，连接时自动升级为 wss://
+  const wsNeedsUpgrade =
+    wsUrlValid && trimmedWsUrl.startsWith('ws://') && secure && !isLoopbackHost(trimmedWsUrl);
 
   const usbUsable = supported && secure;
   const usable = mode === 'usb' ? usbUsable : wsUrlValid;
@@ -49,8 +61,8 @@ export function TopBar() {
       ? '当前浏览器不支持 WebUSB，请使用桌面版 Chrome 或 Edge'
       : mode === 'usb' && !secure
         ? 'WebUSB 需要安全上下文，请通过 localhost 或 HTTPS 打开'
-        : mode === 'ws' && wsMixedContent
-          ? 'HTTPS 页面会被拦截 ws:// 连接，仅本地开发可用或改用 wss://'
+        : mode === 'ws' && wsNeedsUpgrade
+          ? 'HTTPS 页面无法使用 ws://，连接时将自动改用 wss://（中继需支持 TLS）'
           : null;
 
   const dotState = connected
@@ -66,8 +78,12 @@ export function TopBar() {
     setBusy(true);
     try {
       if (mode === 'ws') {
-        saveWsUrl(trimmedWsUrl);
-        await connectWebSocket(trimmedWsUrl);
+        const url = wsNeedsUpgrade ? `wss://${trimmedWsUrl.slice('ws://'.length)}` : trimmedWsUrl;
+        if (url !== wsUrl) {
+          setWsUrl(url);
+        }
+        saveWsUrl(url);
+        await connectWebSocket(url);
       } else {
         await connect();
       }

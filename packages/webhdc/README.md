@@ -57,8 +57,8 @@ const result = await client.exec('uname -a');
 要求与注意：
 
 - 中继需符合仓库 `docs/ws-relay.md` 的透明转发规格；
-- `https://` 页面连接 `ws://` 会被浏览器混合内容策略拦截，线上需 `wss://`
-  或仅在本地开发页使用；
+- `https://` 页面连接 `ws://` 会被浏览器混合内容策略拦截（`localhost` 目标
+  除外），线上需 `wss://`，中继侧 TLS 终结方式见 `docs/ws-relay.md`；
 - `HdcClientOptions.webSocketFactory` 可注入自定义/模拟 WebSocket 构造器；
 - `HdcDeviceInfo` 中 USB 描述符字段为占位（`serialNumber` 为中继
   `host:port`，`interface` 不存在）。
