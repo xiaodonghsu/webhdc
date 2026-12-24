@@ -24,6 +24,7 @@ type EventHandler<T extends Event> = ((this: MessageChannelWebSocket, event: T) 
 
 let bridgePort: MessagePort | null = null;
 const sockets = new Map<string, MessageChannelWebSocket>();
+let nextSocketId = 0;
 
 function post(message: Record<string, unknown>, transfer: Transferable[] = []): void {
   bridgePort?.postMessage(message, transfer);
@@ -74,7 +75,7 @@ class MessageChannelWebSocket extends EventTarget {
     }
     this.url = new URL(url, window.location.href).href;
     this.#protocols = normalizeProtocols(protocols);
-    this.#id = crypto.randomUUID();
+    this.#id = String(++nextSocketId);
     sockets.set(this.#id, this);
     post({ type: 'ws-connect', id: this.#id, url: this.url, protocols: this.#protocols });
   }

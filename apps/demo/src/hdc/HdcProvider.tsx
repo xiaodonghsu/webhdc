@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { HdcClient, type HdcDeviceInfo, type HdcStatus, type HdcStatusState } from '@webhdc/core';
+import { createHttpKeyStore } from './httpAuth';
 
 interface HdcContextValue {
   client: HdcClient;
@@ -35,6 +36,7 @@ export function HdcProvider({ children }: { children: ReactNode }) {
   const [client] = useState(
     () =>
       new HdcClient({
+        keyStore: createHttpKeyStore(),
         logger(level, message, detail) {
           if (level === 'error') {
             console.error(`[hdc] ${message}`, detail ?? '');

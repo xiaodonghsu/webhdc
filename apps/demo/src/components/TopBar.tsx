@@ -66,7 +66,9 @@ export function TopBar() {
         ? 'WebUSB 需要安全上下文，请通过 localhost 或 HTTPS 打开'
         : mode === 'ws' && wsMixedContent
           ? 'HTTPS 页面可能会拦截 ws:// 连接。如中继支持 TLS，请使用 wss://'
-          : null;
+          : mode === 'ws' && window.location.protocol === 'http:' && !window.crypto?.subtle
+            ? 'HTTP 页面可能被篡改，仅在可信网络中使用。刷新后需重新授权。'
+            : null;
 
   const dotState = connected
     ? 'connected'

@@ -1,5 +1,11 @@
 # @hdc-web/demo
 
+普通 HTTP 页面可通过 WebSocket 连接设备。缺少 `crypto.subtle` 时，demo 使用
+Web Worker 和 node-forge 临时生成 RSA 密钥，需要浏览器支持 `crypto.getRandomValues`。
+同一页面重连会复用密钥，刷新后可能需要重新在设备上授权。HTTP 页面和明文
+`ws://` 流量都可能被篡改，请仅在可信网络中使用，正式部署建议使用 HTTPS 和 WSS。
+WebUSB 仍需安全上下文。
+
 `@webhdc/core` 的演示页面，基于 **Vite + TypeScript + React + CSS Modules**
 实现。页面以 hash router 组织为多个功能标签页（`#/terminal`、`#/files`、
 `#/transfer`、`#/screenshot`、`#/apps`、`#/devtools`），未连接设备时展示空状态：

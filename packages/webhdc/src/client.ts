@@ -141,7 +141,7 @@ export interface HdcClientOptions {
   usb?: HdcUsbApi;
   /** WebSocket 构造函数注入点，供 `connectWebSocket()` 测试或自定义使用 */
   webSocketFactory?: (url: string) => WebSocket;
-  keyStore?: HdcKeyStore;
+  keyStore?: Pick<HdcKeyStore, 'getPublicKeyPem' | 'signToken'>;
   hostName?: string;
   version?: string;
   logger?: (level: HdcLogLevel, message: string, detail?: unknown) => void;
@@ -312,7 +312,7 @@ export class HdcShell {
 export class HdcClient {
   #usb?: HdcUsbApi;
   #webSocketFactory?: (url: string) => WebSocket;
-  #keyStore: HdcKeyStore;
+  #keyStore: NonNullable<HdcClientOptions['keyStore']>;
   #hostName: string;
   #version: string;
   #logger: NonNullable<HdcClientOptions['logger']>;

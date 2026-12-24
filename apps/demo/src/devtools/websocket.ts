@@ -194,7 +194,12 @@ export class WebSocketFrameParser {
 }
 
 async function expectedAccept(key: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-1', encoder.encode(`${key}${WEBSOCKET_GUID}`));
+  const input = key + WEBSOCKET_GUID;
+  if (!crypto.subtle) {
+    const { default: forge } = await import('node-forge');
+    return forge.util.encode64(forge.md.sha1.create().update(input).digest().bytes());
+  }
+  const digest = await crypto.subtle.digest('SHA-1', encoder.encode(input));
   return bytesToBase64(new Uint8Array(digest));
 }
 
